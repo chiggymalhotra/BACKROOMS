@@ -58,6 +58,7 @@ const io = new Server(server);
 const rooms = new Map(); // code -> room
 const BAD_WORDS = /\b(idiot|stupid|loser|moron|dumb|trash|noob|shut up|bakwas|chutiya|madarchod|behenchod|bc|mc|bsdk|gandu|fuck|bitch|asshole)\b/i;
 const MUTE_MS = 2 * 60 * 1000;
+const AT_DEALER = /\b(chirag|dealer)\b/i;
 const MAX_STACK = 100000000;
 const TIMERS = [10, 15, 20, 30, 45, 60, 90];
 // Changing someone's chips also changes what they "bought in" for, so the ledger stays fair.
@@ -758,11 +759,12 @@ io.on('connection', socket => {
     if (m.mutedUntil > Date.now()) return fail('You are muted for now.');
     R.chat.push({ who: m.name, text, kind: 'player', t: Date.now() });
     if (R.chat.length > 100) R.chat.shift();
-    if (BAD_WORDS.test(text)) {
+    // Players can talk however they like with each other. Chirag Sir only steps in when the abuse is aimed at him.
+    if (BAD_WORDS.test(text) && AT_DEALER.test(text)) {
       m.strikes++;
       const limit = { Relaxed: 3, Normal: 2, Strict: 1 }[R.strict];
       if (m.strikes >= limit) { m.mutedUntil = Date.now() + MUTE_MS; m.strikes = 0; say(R, `${m.name} is muted for 2 minutes.`); }
-      else say(R, `${m.name}, no abuse at this table. Next time you get muted.`);
+      else say(R, `${m.name}, say what you like to each other, but not to the dealer. Next time you get muted.`);
     }
     broadcast(R);
   });
