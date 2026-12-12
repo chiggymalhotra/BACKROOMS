@@ -246,6 +246,9 @@ body.attable{overflow:hidden}
 .card.sel{outline:4px solid #ffd24a;outline-offset:1px;transform:translateY(-10px)}.card.gone{opacity:.4}
 .seat.me .grp.pickable{cursor:pointer;padding:3px;outline:2px dashed #ffffff40}.seat.me .grp.pickable.sel{outline:4px solid #ffd24a}
 .seat.me .hole.pick .grp{padding:3px;background:#0005}
+.besth{position:relative;z-index:3;margin:-12px auto 6px;width:max-content;max-width:100%;background:#111;color:#ffd24a;border:1px solid #ffd24a66;padding:2px 10px;font-weight:700;font-size:clamp(12px,1vw,14px);white-space:nowrap;text-align:center}
+.gwrap{display:inline-flex;flex-direction:column;align-items:center}.besth.sm{margin:4px 0 0;font-size:12px;padding:1px 6px}
+.seat.me .hole:has(.gwrap){margin-bottom:6px}.seat.me .besth+.plate,.seat.me .hole:has(.gwrap)+.plate{padding-top:10px}
 /* bottom left: chat */
 .bl{position:absolute;left:12px;bottom:12px;width:min(420px,34vw);height:150px;background:#141417f2;border:1px solid var(--line);display:flex;flex-direction:column;z-index:6}
 .bl .tabs{display:flex;border-bottom:1px solid var(--line)}.bl .tabs button{flex:1;background:transparent;border:0;min-height:32px;font-weight:600;font-size:13px;color:var(--mute)}
@@ -484,6 +487,29 @@ $('#convo').addEventListener('click',e=>{const c=e.target.closest('.chip');if(c&
   $('#impSave').onclick=()=>{const all=mine();all.unshift({id:'v'+Date.now(),name:d.n||r.spec.name,spec:{...r.spec,name:d.n||r.spec.name},rules:r.rules,prompt:d.p||'',history:d.p?[{role:'user',text:d.p}]:[]});saveMine(all);$('#mInfo').hidden=true;toast('Saved. Find it under Variants.');if(location.hash==='#variants')renderVariants()}})();
 
 /* ===== table ===== */
+/* best-hand label (works out what your cards make right now) */
+const RKS='23456789TJQKA',RONE=['Two','Three','Four','Five','Six','Seven','Eight','Nine','Ten','Jack','Queen','King','Ace'],RMANY=['Twos','Threes','Fours','Fives','Sixes','Sevens','Eights','Nines','Tens','Jacks','Queens','Kings','Aces'];
+function sc5(cs){const v=cs.map(c=>RKS.indexOf(c[0])).sort((a,b)=>b-a),fl=cs.every(c=>c[1]===cs[0][1]);let st=-1;
+  if(new Set(v).size===5){if(v[0]-v[4]===4)st=v[0];else if(v[0]===12&&v[1]===3)st=3}
+  const cnt={};v.forEach(x=>cnt[x]=(cnt[x]||0)+1);const g=Object.entries(cnt).map(([k,n])=>[n,+k]).sort((a,b)=>b[0]-a[0]||b[1]-a[1]),ks=g.map(x=>x[1]);
+  if(st>=0&&fl)return[8,st];if(g[0][0]===4)return[7,...ks];if(g[0][0]===3&&g[1][0]===2)return[6,...ks];if(fl)return[5,...v];if(st>=0)return[4,st];
+  if(g[0][0]===3)return[3,...ks];if(g[0][0]===2&&g[1][0]===2)return[2,...ks];if(g[0][0]===2)return[1,...ks];return[0,...v]}
+function scPart(cs){const v=cs.map(c=>RKS.indexOf(c[0])).sort((a,b)=>b-a),cnt={};v.forEach(x=>cnt[x]=(cnt[x]||0)+1);
+  const g=Object.entries(cnt).map(([k,n])=>[n,+k]).sort((a,b)=>b[0]-a[0]||b[1]-a[1]),ks=g.map(x=>x[1]);
+  if(!g.length)return null;if(g[0][0]===4)return[7,...ks];if(g[0][0]===3&&g[1]&&g[1][0]>=2)return[6,...ks];if(g[0][0]===3)return[3,...ks];
+  if(g[0][0]===2&&g[1]&&g[1][0]===2)return[2,...ks];if(g[0][0]===2)return[1,...ks];return[0,...v]}
+const cmpS=(a,b)=>{for(let i=0;i<Math.max(a.length,b.length);i++){const d=(a[i]||0)-(b[i]||0);if(d)return d}return 0};
+const comb=(arr,k)=>k===0?[[]]:arr.flatMap((x,i)=>comb(arr.slice(i+1),k-1).map(c=>[x,...c]));
+const bestS=cs=>cs.length<5?scPart(cs):comb(cs,5).reduce((b,c)=>{const s=sc5(c);return!b||cmpS(s,b)>0?s:b},null);
+function handNow(hand,board){const m=(V.variant.rules||[]).join(' ').match(/using exactly (\d) of your cards/),k=m?+m[1]:0;
+  if(!k)return bestS([...hand,...board]);let best=null;
+  for(const h of comb(hand,Math.min(k,hand.length))){const bs=board.length>=5-k?comb(board,5-k):[board];for(const b of bs){const s=bestS([...h,...b]);if(s&&(!best||cmpS(s,best)>0))best=s}}return best}
+function nameS(s){if(!s)return'';const one=i=>RONE[i],many=i=>RMANY[i];
+  switch(s[0]){case 8:return s[1]===12?'Royal Flush':`Straight Flush, ${one(s[1])} high`;case 7:return`Four of a Kind, ${many(s[1])}`;case 6:return`Full House, ${many(s[1])} over ${many(s[2])}`;
+  case 5:return`Flush, ${one(s[1])} high`;case 4:return`Straight, ${one(s[1])} high`;case 3:return`Three of a Kind, ${many(s[1])}`;case 2:return`Two Pair, ${many(s[1])} and ${many(s[2])}`;
+  case 1:return`Pair of ${many(s[1])}`;default:return`${one(s[1])} High`}}
+const showBest=()=>ls.get('br_best')!=='0';
+
 const me=()=>V&&V.me&&V.me.seat>=0?V.seats[V.me.seat]:null;
 const myTurn=()=>V&&V.hand&&!V.hand.over&&V.me&&V.me.seat>=0&&V.hand.turn===V.me.seat;
 let lastTurnKey='',actKey='',pick={order:null,sel:[]},raiseOpen=false,pre={kind:'',hand:0},optTab='players';
@@ -499,6 +525,11 @@ function holeHTML(p,isMe){
   if(D&&D.type==='discardHand')return`<div class="hole">${p.hands.map((hd,i)=>`<span class="grp pickable ${pick.sel.includes(i)?'sel':''}" data-hand="${i}">${hd.map(c=>card(c)).join('')}</span>`).join('')}</div>`;
   if(D&&D.type==='discardCard')return`<div class="hole pick"><span class="grp">${p.hands[0].map((c,i)=>card(c,pick.sel.includes(i)?'sel gone':'',`data-ci="${i}"`)).join('')}</span></div>`;
   return`<div class="hole">${p.hands.map(hd=>`<span class="grp">${hd.map(c=>card(c)).join('')}</span>`).join('')}</div>`}
+// Wrap my hand groups so each shows what it makes right now.
+function withBest(html,p){const H=V.hand;if(!p.isMe||!showBest()||!H||H.over||!p.inHand||p.folded||!p.hands.length||p.hands[0].some(c=>!c))return html;
+  const board=H.board||[],labels=p.hands.map(h=>nameS(handNow(h,board)));
+  if(p.hands.length===1)return html.replace(/<\/div>$/,'')+`</div><div class="besth">${esc(labels[0])}</div>`;
+  let i=0;return html.replace(/<span class="grp[^"]*"[^>]*>[\s\S]*?<\/span><\/span>|<span class="grp[^"]*"[^>]*>(?:<span class="card[^>]*>[\s\S]*?<\/span>)+<\/span>/g,m=>`<span class="gwrap">${m}<span class="besth sm">${esc(labels[i++]||'')}</span></span>`)}
 function renderTable(){if(!V)return;document.body.classList.add('attable');
   const S2=V.settings,H=V.hand,m=me(),n=V.seats.length,live=H&&!H.over;
   $('#tHost').textContent=`Host: ${V.owner}`;$('#tStakes').textContent=`${fmt(S2.sb)} / ${fmt(S2.bb)}`;
@@ -508,7 +539,7 @@ function renderTable(){if(!V)return;document.body.classList.add('attable');
   for(let i=0;i<n;i++){const [x,y]=seatPos(i,n,shift),p=V.seats[i];
     if(!p){h+=`<div class="seat" style="left:${x}%;top:${y}%"><button class="sitbtn" data-sit="${i}" ${m?'disabled':''}>${m?'Empty seat':'Sit here'}</button></div>`;continue}
     const turn=H&&H.turn===i,count=p.hands.flat().length;
-    const cards=count&&(!p.folded||p.isMe)?holeHTML(p,p.isMe):'';
+    const cards=count&&(!p.folded||p.isMe)?withBest(holeHTML(p,p.isMe),p):'';
     const status=!p.online?'Offline':p.away?'Away':p.deciding?'Choosing':p.last;
     const tag=p.hand?`<span class="tag hn">${esc(p.hand)}</span>`:status?`<span class="tag">${esc(status)}</span>`:'';
     h+=`<div class="seat ${turn?'turn':''} ${p.folded?'fold':''} ${p.isMe?'me':''} ${count>4?'lots':''} ${!p.online||p.away?'off':''}" style="left:${x}%;top:${y}%">${cards}<div class="plate"><span class="nm">${esc(p.name)}</span><span class="tg">${tag}</span><span class="st">${fmt(p.stack)}</span>${turn?`<span class="timer" style="animation-duration:${H.deadlineIn}ms"></span>`:''}</div></div>`;
@@ -615,7 +646,7 @@ function renderOptions(){if(!V)return;const O=V.isOwner,S2=V.settings;const tabs
   else if(optTab==='room'){const P=V.passcodes;body=`${kv({'Room code':V.code,'Website':location.origin})}${O?`<div class="ogrid">
       <label class="f" style="grid-column:1/3"><span>Room name</span><input id="oName" maxlength="40" value="${esc(V.name)}"></label><button class="btn" data-h="rename">Save</button>
       <label class="f"><span>Passcode to play</span><input id="oP1" maxlength="12" value="${esc(P.player)}"></label><label class="f"><span>Passcode to watch</span><input id="oP2" maxlength="12" value="${esc(P.spectator)}"></label><button class="btn" data-h="passcodes">Save</button></div>`:'<p class="muted small" style="margin:0">Only the host can see and change the passcodes.</p>'}<div class="row"><button class="btn red" id="oInvite">Invite friends</button><button class="btn ghost" id="oLeave">Leave room</button></div>`}
-  else body=`<label class="toggle"><input type="checkbox" id="pFour" ${prefs.four?'checked':''}> Four-colour deck (clubs green, diamonds blue)</label><label class="toggle"><input type="checkbox" id="pSound" ${prefs.sound?'checked':''}> Beep when it's my turn</label><p class="small muted" style="margin:0">Keyboard: F fold, C call, K check, R raise (press R again or Enter to confirm), Esc closes the raise box.</p>`;
+  else body=`<label class="toggle"><input type="checkbox" id="pFour" ${prefs.four?'checked':''}> Four-colour deck (clubs green, diamonds blue)</label><label class="toggle"><input type="checkbox" id="pSound" ${prefs.sound?'checked':''}> Beep when it's my turn</label><label class="toggle"><input type="checkbox" id="pBest" ${showBest()?'checked':''}> Show what my hand makes right now</label><p class="small muted" style="margin:0">Keyboard: F fold, C call, K check, R raise (press R again or Enter to confirm), Esc closes the raise box.</p>`;
   $('#infoBody').innerHTML=`<div class="otabs">${tabs.map(([k,l])=>`<button data-ot="${k}" class="${k===optTab?'on':''}">${l}</button>`).join('')}</div>${body}`;
   const oi=$('#oInvite');if(oi)oi.onclick=invite;const ol=$('#oLeave');if(ol)ol.onclick=()=>{$('#mInfo').hidden=true;$('#bLeave').click()}}
 $('#mInfo').addEventListener('click',e=>{const t=e.target.closest('[data-ot]');if(t){optTab=t.dataset.ot;renderOptions();return}
@@ -629,7 +660,7 @@ $('#mInfo').addEventListener('click',e=>{const t=e.target.closest('[data-ot]');i
   else if(a==='bounty')o.value=+$('#oBounty').value;else if(a==='strict')o.value=$('#oStrict').value;else if(a==='rename')o.value=$('#oName').value;
   else if(a==='passcodes'){o.player=$('#oP1').value;o.spectator=$('#oP2').value}
   socket.emit('host',o);if(!['stack','away','stand','kick','owner'].includes(a))toast('Saved.')});
-$('#mInfo').addEventListener('change',e=>{if(e.target.id==='pFour'){ls.set('br_four',e.target.checked?'1':'0');applyPrefs()}if(e.target.id==='pSound')ls.set('br_sound',e.target.checked?'1':'0')});
+$('#mInfo').addEventListener('change',e=>{if(e.target.id==='pFour'){ls.set('br_four',e.target.checked?'1':'0');applyPrefs()}if(e.target.id==='pSound')ls.set('br_sound',e.target.checked?'1':'0');if(e.target.id==='pBest'){ls.set('br_best',e.target.checked?'1':'0');renderTable()}});
 
 /* chat, history, ledger */
 $$('#bl .tabs button').forEach(b=>b.onclick=()=>{tab=b.dataset.tab;$$('#bl .tabs button').forEach(x=>x.classList.toggle('on',x===b));$('#chatF').style.display=tab==='chat'?'':'none';renderFeed(true)});
