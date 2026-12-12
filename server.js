@@ -14,6 +14,12 @@ const PORT = process.env.PORT || 3000;
 const app = express();
 app.use(express.json({ limit: '200kb' }));
 app.use(express.static(path.join(__dirname, 'public')));
+// Also works if index.html was uploaded next to server.js instead of inside the public folder.
+const fs = require('fs');
+app.get('/', (_req, res, next) => {
+  for (const f of [path.join(__dirname, 'public', 'index.html'), path.join(__dirname, 'index.html')]) if (fs.existsSync(f)) return res.sendFile(f);
+  res.status(500).send('The website file index.html is missing. Upload it to GitHub (inside a folder called public, or next to server.js).');
+});
 app.get('/health', (_req, res) => res.send('ok'));
 
 // ---------- variant API ----------
@@ -31,7 +37,7 @@ app.post('/api/testdeal', (req, res) => {
 });
 const usage = new Map(); // ip -> timestamps, to stop one person running up the API bill
 app.post('/api/chirag', async (req, res) => {
-  if (!chirag.enabled()) return res.status(503).json({ error: "Chirag Sir isn't connected yet. The site owner needs to add an ANTHROPIC_API_KEY on the hosting service. You can still play the built-in variants." });
+  if (!chirag.enabled()) return res.status(503).json({ error: "Chirag Sir isn't connected yet. The site owner needs to add a GEMINI_API_KEY (free) or ANTHROPIC_API_KEY on the hosting service. You can still play the built-in variants." });
   const ip = req.headers['x-forwarded-for']?.split(',')[0] || req.socket.remoteAddress;
   const now = Date.now();
   const recent = (usage.get(ip) || []).filter(t => now - t < 60 * 60 * 1000);
@@ -706,4 +712,4 @@ setInterval(() => {
   }
 }, 60 * 1000);
 
-server.listen(PORT, () => console.log(`BackRooms running on http://localhost:${PORT}${chirag.enabled() ? '' : ' (Chirag Sir is off: no ANTHROPIC_API_KEY)'}`));
+server.listen(PORT, () => console.log(`BackRooms running on http://localhost:${PORT}${chirag.enabled() ? ` (Chirag Sir uses ${chirag.provider().name})` : ' (Chirag Sir is off: add GEMINI_API_KEY or ANTHROPIC_API_KEY)'}`));

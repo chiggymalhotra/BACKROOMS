@@ -58,6 +58,13 @@ function validate(input, seats = 9) {
     return n;
   };
   const step = (s, where) => {
+    // Steps can also be short strings: "bet", "discard-hand", "discard-cards:2".
+    if (typeof s === 'string') {
+      const t = s.trim().toLowerCase();
+      if (t === 'discard-hand') s = { discard: 'hand' };
+      else if (t.startsWith('discard-card')) s = { discard: 'card', count: Number(t.split(':')[1] || 1) };
+      else s = t;
+    }
     if (s === 'bet') return 'bet';
     if (s && s.discard === 'hand') return { discard: 'hand' };
     if (s && s.discard === 'card') return { discard: 'card', count: int(s.count ?? 1, 1, 3, `Cards to discard (${where})`) };

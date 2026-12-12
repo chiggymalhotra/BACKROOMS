@@ -6,7 +6,7 @@ Private poker rooms for friends, with custom variants dealt by Chirag Sir.
 
 - `server.js` runs the game. It shuffles, deals, checks every move and pays out pots, including side pots. Each player's browser only receives that player's own cards.
 - `variants.js` describes a poker variant as rules the game can deal: cards per player, hands, discards, betting rounds, repeating rivers and the showdown. It also checks a variant makes sense and deals test hands.
-- `chirag.js` lets Chirag Sir turn a description written in plain words into those rules, using the Claude API.
+- `chirag.js` lets Chirag Sir turn a description written in plain words into those rules, using Google Gemini (free) or Claude.
 - `poker.js` works out who has the best hand.
 - `public/index.html` is the website people see.
 - `package.json` tells the hosting service what to install and how to start the site.
@@ -26,19 +26,24 @@ Built-in games: No Limit Hold'em, Pot Limit Omaha, Pineapple, Bomb Pot Hold'em a
 
    Click Deploy. After a few minutes Render shows a link like `https://backrooms-xxxx.onrender.com`. That link is your website.
 
-## Step 2. Connect Chirag Sir (about 10 minutes, costs a few cents per conversation)
+## Step 2. Connect Chirag Sir (free, about 5 minutes)
 
-Writing new variants needs a Claude API key. Playing rooms does not.
+Writing new variants needs an AI key. Playing rooms, the built-in games and Chirag Sir's chat rules at the table do not.
 
-1. Go to platform.claude.com and make an account.
-2. Add a small amount of credit under Billing. Each message to Chirag Sir costs roughly 1 to 5 US cents.
-3. Open API keys, click Create key and copy it. Treat it like a password: don't post it anywhere.
-4. In Render, open your backrooms service, go to Environment, click Add Environment Variable and enter:
-   - Key: `ANTHROPIC_API_KEY`
+**Free option: Google Gemini (recommended)**
+1. Go to aistudio.google.com and sign in with your Google account.
+2. Click Get API key, then Create API key. Copy the key and keep it private.
+3. In Render, open your backrooms service, go to Environment, click Add Environment Variable and enter:
+   - Key: `GEMINI_API_KEY`
    - Value: the key you copied
-5. Save. Render restarts the site by itself. The Variant studio now works.
+4. Save. Render restarts the site by itself. The Variant studio now works.
 
-Optional: add `CLAUDE_MODEL` to use a different Claude model. The default is `claude-sonnet-5-5`.
+The free plan allows a handful of messages per minute, which is plenty for friends. If many people use it at once, Chirag Sir says he's busy and to wait a minute. Google may use what's sent on the free plan to improve its products, so don't type anything private into the studio.
+
+If the studio shows an error about the model, open AI Studio, copy the name of a current Flash model (for example `gemini-3.8-flash`) and add it in Render as `AI_MODEL`.
+
+**Paid option: Claude**
+Use `ANTHROPIC_API_KEY` instead, with a key from platform.claude.com (add a little credit under Billing first). Each message costs roughly 1 to 5 US cents. If both keys are set, Gemini is used.
 
 ## Things to know
 
@@ -47,9 +52,19 @@ Optional: add `CLAUDE_MODEL` to use a different Claude model. The default is `cl
 - Saved variants live in each person's browser. Use Share on the Variants page to send one to a friend as a link.
 - Big variants need fewer seats. For example, 6 cards each works for at most 7 players, because the deck only has 52 cards. The site tells you when you create the room.
 
-## Changing something later
+## Changing the site once it's online
 
-Edit a file on GitHub (open it and click the pencil icon), then click Commit changes. Render updates the site by itself in a couple of minutes.
+Your website always runs whatever files are in your GitHub repository. Render watches it: every time a file changes there, Render rebuilds the site by itself in 2 to 5 minutes. Your link stays the same.
+
+**Small change (a word, a colour, a number):** open the file on GitHub, click the pencil icon, edit, then click Commit changes.
+
+**Bigger change (new feature, bug fix):** ask Claude for the change and get the updated file(s). On GitHub click Add file, then Upload files, drag in the new files with the same names (inside `public` for `index.html`: open the `public` folder first) and click Commit changes. Files with the same name are replaced.
+
+**Check it worked:** in Render, the Events tab shows "Deploy live" when the new version is up. If it shows "Deploy failed", the previous version keeps running, so nothing breaks for your friends. Open Logs, copy the red error lines and send them to Claude.
+
+**Something went wrong:** in Render, Events lists past deploys. Click Rollback on the last one that worked.
+
+Note: deploying restarts the server, so any open rooms close. Change things when nobody is playing.
 
 ## Run it on your own computer (optional)
 
@@ -60,4 +75,4 @@ npm install
 npm start
 ```
 
-Open http://localhost:3000. To use Chirag Sir locally, start it with `ANTHROPIC_API_KEY=your-key npm start`.
+Open http://localhost:3000. To use Chirag Sir locally, start it with `GEMINI_API_KEY=your-key npm start`.
