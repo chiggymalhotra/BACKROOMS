@@ -58,6 +58,10 @@ const io = new Server(server);
 const rooms = new Map(); // code -> room
 const BAD_WORDS = /\b(idiot|stupid|loser|moron|dumb|trash|noob|shut up|bakwas|chutiya|madarchod|behenchod|bc|mc|bsdk|gandu|fuck|bitch|asshole)\b/i;
 const MUTE_MS = 2 * 60 * 1000;
+const MAX_STACK = 100000000;
+const TIMERS = [10, 15, 20, 30, 45, 60, 90];
+// Changing someone's chips also changes what they "bought in" for, so the ledger stays fair.
+function setStack(p, v) { p.buyIn += v - p.stack; p.stack = v; if (p.stack > 0 && p.last === 'Out of chips') p.last = ''; }
 
 // ---------- helpers ----------
 const clean = (s, max) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
@@ -107,10 +111,14 @@ function viewFor(R, pid) {
     variant: { name: R.spec.name, rules: V.describe(R.spec), betting: R.spec.betting, holeCards: R.spec.holeCards, hands: R.spec.hands },
     settings: { sb: R.sb, bb: R.bb, stack: R.stack, bounty: R.bounty, turnSecs: R.turnMs / 1000, strict: R.strict, seats: R.seats.length },
     passcodes: isOwner ? { player: R.pass, spectator: R.spec_pass } : null,
+    pending: { blinds: R.pendingBlinds, variant: R.nextSpec ? R.nextSpec.name : null },
+    people: [...R.members.values()].map(x => ({ id: x.id, name: x.name, role: x.role, online: x.sockets.size > 0, host: x.pid === R.ownerPid, me: x.pid === pid, seat: R.seats.findIndex(p => p && p.pid === x.pid) })),
     me: m ? { role: m.role, name: m.name, seat: R.seats.findIndex(p => p && p.pid === pid), mutedUntil: m.mutedUntil } : null,
     running: R.running,
     watching: [...R.members.values()].filter(x => x.sockets.size && R.seats.every(p => !p || p.pid !== x.pid)).length,
     seats: R.seats.map(p => p && {
+      id: R.members.get(p.pid)?.id,
+      pendingStack: isOwner ? p.pendingStack ?? null : null,
       name: p.name,
       stack: p.stack,
       bet: p.bet,
@@ -175,6 +183,8 @@ function startHand(R) {
   clearTimeout(R.timer);
   if (!R.running) return;
   if (R.nextSpec) { R.spec = R.nextSpec; R.nextSpec = null; say(R, `New game from this hand: ${R.spec.name}.`); }
+  if (R.pendingBlinds) { R.sb = R.pendingBlinds.sb; R.bb = R.pendingBlinds.bb; R.pendingBlinds = null; say(R, `Blinds are now ${R.sb}/${R.bb}.`); }
+  for (const p of seated(R)) if (p.pendingStack != null) { setStack(p, p.pendingStack); p.pendingStack = null; say(R, `${p.name} now has ${p.stack} chips.`); }
   for (const p of seated(R)) {
     Object.assign(p, { hands: [], bet: 0, total: 0, folded: false, acted: false, last: '', show: false, handName: '', inHand: false });
     if (!p.online) p.away = true;
@@ -508,7 +518,7 @@ io.on('connection', socket => {
   function enter(room, role, name) {
     R = room;
     let m = R.members.get(pid);
-    if (!m) { m = { pid, name, role, sockets: new Set(), strikes: 0, mutedUntil: 0 }; R.members.set(pid, m); }
+    if (!m) { m = { pid, id: Math.random().toString(36).slice(2, 9), name, role, sockets: new Set(), strikes: 0, mutedUntil: 0 }; R.members.set(pid, m); }
     m.name = name;
     if (role === 'player' || m.role !== 'player') m.role = role;
     m.sockets.add(socket.id);
@@ -537,10 +547,11 @@ io.on('connection', socket => {
       spec: check.spec, nextSpec: null,
       sb, bb, stack: num(o.stack, bb * 10, 10000000, bb * 50),
       bounty: num(o.bounty, 0, 1000000, 0),
-      turnMs: [15, 30, 60].includes(+o.turnSecs) ? +o.turnSecs * 1000 : 30000,
+      turnMs: TIMERS.includes(+o.turnSecs) ? +o.turnSecs * 1000 : 30000,
       strict: ['Relaxed', 'Normal', 'Strict'].includes(o.strict) ? o.strict : 'Normal',
       seats: Array(seats).fill(null),
-      members: new Map(), chat: [], log: [], hand: null, running: false, waiting: true, lastSeen: Date.now(),
+      members: new Map(), banned: new Set(), chat: [], log: [], hand: null, running: false, waiting: true, lastSeen: Date.now(),
+      pendingBlinds: null,
     };
     rooms.set(room.code, room);
     say(room, `Welcome to ${room.name}. We're playing ${room.spec.name}. Share the room code ${room.code} and the passcode with your friends.`);
@@ -553,6 +564,7 @@ io.on('connection', socket => {
     const name = clean(o.playerName, 16);
     if (!room) return fail('No room with that code. Check the code and try again.');
     if (!name) return fail('Enter your name first.');
+    if (room.banned.has(pid)) return fail('The host removed you from this room.');
     const pass = clean(o.pass, 12);
     const back = room.members.get(pid);
     let role;
@@ -572,8 +584,9 @@ io.on('connection', socket => {
     if (mySeat() >= 0) return fail('You already have a seat.');
     const s = num(o.seat, 0, R.seats.length - 1, -1);
     if (s < 0 || R.seats[s]) return fail('That seat is taken.');
-    R.seats[s] = newSeat(m.name, R.stack);
-    say(R, `${m.name} sits down with ${R.stack}.`);
+    const buy = num(o.stack, R.bb, MAX_STACK, R.stack);
+    R.seats[s] = newSeat(m.name, buy);
+    say(R, `${m.name} sits down with ${buy}.`);
     broadcast(R);
     maybeResume(R);
   });
@@ -587,16 +600,19 @@ io.on('connection', socket => {
     if (myTurn) advance(R);
     else if (H.decision && !H.decision.pending.size) finishDecision(R);
   }
-  function standUp() {
-    const s = mySeat();
-    if (s < 0) return;
+  function standSeat(s, text) {
     const p = R.seats[s];
+    if (!p) return;
     if (R.hand && !R.hand.over && p.inHand) {
       p.leaving = true;
       if (!p.folded) foldOut(s);
     } else R.seats[s] = null;
-    say(R, `${p.name} leaves the table.`);
+    say(R, text || `${p.name} leaves the table.`);
     broadcast(R);
+  }
+  function standUp() {
+    const s = mySeat();
+    if (s >= 0) standSeat(s);
   }
   socket.on('stand', () => standUp());
 
@@ -611,16 +627,88 @@ io.on('connection', socket => {
     if (!p.away) maybeResume(R);
   });
 
-  socket.on('rebuy', () => {
+  socket.on('rebuy', amount => {
     const s = mySeat();
     if (s < 0) return;
     const p = R.seats[s];
     if (p.stack >= R.bb) return fail('You can only rebuy when you are out of chips.');
     if (p.inHand && R.hand && !R.hand.over) return fail('Wait for this hand to finish.');
-    p.stack += R.stack; p.buyIn += R.stack; p.last = '';
-    say(R, `${p.name} buys back in for ${R.stack}.`);
+    const add = num(amount, R.bb, MAX_STACK, R.stack);
+    p.stack += add; p.buyIn += add; p.last = '';
+    say(R, `${p.name} buys back in for ${add}.`);
     broadcast(R);
     maybeResume(R);
+  });
+
+  // ----- host controls -----
+  socket.on('host', (o = {}) => {
+    if (!R) return;
+    if (pid !== R.ownerPid) return fail('Only the host can do that.');
+    const t = o.id ? [...R.members.values()].find(x => x.id === o.id) : null;
+    const ts = t ? R.seats.findIndex(p => p && p.pid === t.pid) : -1;
+    const tp = ts >= 0 ? R.seats[ts] : null;
+    const midHand = p => R.hand && !R.hand.over && p.inHand;
+    switch (o.action) {
+      case 'stack': {
+        if (!tp) return fail('That player is not sitting at the table.');
+        const v = num(o.value, 0, MAX_STACK, -1);
+        if (v < 0) return fail('Enter a chip amount.');
+        if (midHand(tp)) { tp.pendingStack = v; say(R, `${tp.name}'s chips will be set to ${v} after this hand.`); }
+        else { setStack(tp, v); say(R, `The host set ${tp.name}'s chips to ${v}.`); }
+        break;
+      }
+      case 'away': {
+        if (!tp) return fail('That player is not sitting at the table.');
+        tp.away = !!o.value; tp.missed = 0;
+        if (tp.away && midHand(tp) && !tp.folded && (R.hand.turn === ts || R.hand.decision?.pending.has(tp.pid))) foldOut(ts);
+        say(R, tp.away ? `The host marked ${tp.name} as away.` : `${tp.name} is back in.`);
+        if (!tp.away) maybeResume(R);
+        break;
+      }
+      case 'stand': {
+        if (!tp) return fail('That player is not sitting at the table.');
+        standSeat(ts, `The host moved ${tp.name} off the table.`);
+        break;
+      }
+      case 'kick': {
+        if (!t) return fail('That person has left.');
+        if (t.pid === pid) return fail('You can\'t remove yourself. Make someone else the host first.');
+        if (ts >= 0) standSeat(ts, `The host removed ${t.name} from the room.`);
+        else say(R, `The host removed ${t.name} from the room.`);
+        R.banned.add(t.pid);
+        R.members.delete(t.pid);
+        for (const sid of t.sockets) io.to(sid).emit('kicked', 'The host removed you from this room.');
+        break;
+      }
+      case 'owner': {
+        if (!t) return fail('That person has left.');
+        if (t.pid === pid) return;
+        R.ownerPid = t.pid; R.ownerName = t.name; t.role = 'player';
+        say(R, `${t.name} is now the host.`);
+        break;
+      }
+      case 'blinds': {
+        const sb = num(o.sb, 1, 100000, R.sb), bb = num(o.bb, 1, 200000, R.bb);
+        if (bb <= sb) return fail('The big blind has to be bigger than the small blind.');
+        if (R.hand && !R.hand.over) { R.pendingBlinds = { sb, bb }; say(R, `Blinds go to ${sb}/${bb} from the next hand.`); }
+        else { R.sb = sb; R.bb = bb; say(R, `Blinds are now ${sb}/${bb}.`); }
+        break;
+      }
+      case 'buyin': R.stack = num(o.value, R.bb, MAX_STACK, R.stack); say(R, `The default buy-in is now ${R.stack}.`); break;
+      case 'timer': if (TIMERS.includes(+o.value)) { R.turnMs = +o.value * 1000; say(R, `Time to act is now ${+o.value} seconds.`); } break;
+      case 'bounty': R.bounty = num(o.value, 0, 1000000, 0); say(R, R.bounty ? `7-2 bounty is now ${R.bounty}.` : '7-2 bounty is off.'); break;
+      case 'strict': if (['Relaxed', 'Normal', 'Strict'].includes(o.value)) R.strict = o.value; break;
+      case 'rename': { const n = clean(o.value, 40); if (n) R.name = n; break; }
+      case 'passcodes': {
+        const p1 = clean(o.player, 12), p2 = clean(o.spectator, 12) || p1;
+        if (p1.length < 4) return fail('The passcode to play needs at least 4 characters.');
+        R.pass = p1; R.spec_pass = p2;
+        socket.emit('problem', 'Passcodes updated.');
+        break;
+      }
+      default: return;
+    }
+    broadcast(R);
   });
 
   socket.on('start', () => {
